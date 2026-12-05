@@ -68,7 +68,21 @@ def test_init_clears_the_session():
     assert session.results() == []
 
 
-def test_race_mode_ranks_by_running_position():
+def test_race_mode_still_ranks_by_best_run():
     session = rmonitor.Session()
     session.feed(FEED.replace('$RMS,"qualify"', '$RMS,"race"'))
-    assert [r["startNumber"] for r in session.results()[:2]] == ["12", "7"]
+    session.feed('$J,"R12","00:01:03.000","00:31:04.100"\n$G,1,"R12",25,"00:31:04.100"')
+    assert [r["startNumber"] for r in session.results()[:2]] == ["7", "12"]
+
+
+def test_wait_in_grid_is_not_a_best_run():
+    session = rmonitor.Session()
+    session.feed(FEED)
+    session.feed(
+        '$J,"R84","00:06:59.342","00:06:59.342"\n'
+        '$G,3,"R84",1,"00:06:59.342"\n'
+        '$H,1,"R84",1,"00:06:59.342"'
+    )
+    rows = session.results()
+    assert rows[-1]["startNumber"] == "84"
+    assert rows[-1]["bestTime"] == "06:59.342"

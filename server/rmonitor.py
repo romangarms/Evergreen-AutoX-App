@@ -24,6 +24,22 @@ def _seconds(text: str) -> float | None:
     return seconds
 
 
+# Transponders keep lapping between runs, so a lap counts as a run only under
+# this ceiling (Driver.maxRunSeconds in Models.swift, MAX_RUN_SECONDS in
+# notify.py). The apps' 2x-fastest cutoff never drops the fastest run, so it
+# does not change the best.
+MAX_RUN_SECONDS = 300
+
+
+def _best_run(c: "Competitor") -> tuple[float, str, int] | None:
+    runs = [
+        (seconds, text, lap)
+        for lap, text in c.lap_times.items()
+        if (seconds := _seconds(text)) and 0 < seconds < MAX_RUN_SECONDS
+    ]
+    return min(runs) if runs else None
+
+
 def _speedhive_time(text: str) -> str | None:
     """`00:01:01.809` -> `01:01.809`, the form Speedhive answers with."""
     seconds = _seconds(text)
@@ -198,17 +214,12 @@ class Session:
         return session
 
     def _ranked(self) -> list[Competitor]:
-        # AutoX sessions run in qualifying mode, ranked by best run.
-        by_best = self.sort_mode.startswith("q")
-
+        # Ranked like a GGLC page, by best run, whatever Race Monitor's sort
+        # mode: in race mode its positions count laps first, which in AutoX
+        # just rewards whoever has taken the most runs.
         def key(c: Competitor):
-            first, second = (
-                (c.best_position, c.position)
-                if by_best
-                else (c.position, c.best_position)
-            )
-            position = first if first else second
-            return (position is None, position or 0, c.number)
+            best = _best_run(c)
+            return (best is None, best[0] if best else 0, c.name, c.number)
 
         return sorted((c for c in self.competitors.values() if c.number), key=key)
 
@@ -216,6 +227,7 @@ class Session:
         rows = []
         class_counts: dict[str, int] = {}
         for position, c in enumerate(self._ranked(), start=1):
+            best = _best_run(c)
             class_name = self.classes.get(c.class_id, c.class_id) or None
             class_counts[class_name] = class_counts.get(class_name, 0) + 1
             rows.append(
@@ -224,8 +236,8 @@ class Session:
                     "name": c.name or None,
                     "startNumber": c.number,
                     "resultClass": class_name,
-                    "bestTime": _speedhive_time(c.best_time),
-                    "bestLap": c.best_lap,
+                    "bestTime": _speedhive_time(best[1] if best else c.best_time),
+                    "bestLap": best[2] if best else c.best_lap,
                     "numberOfLaps": max(c.laps_done, len(c.lap_times)),
                     "positionInClass": class_counts[class_name],
                     "lastLapTime": _speedhive_time(c.last_time),
